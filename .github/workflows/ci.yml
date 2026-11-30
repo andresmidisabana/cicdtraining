@@ -1,0 +1,232 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  # ─────────────────────────────────────────────────────────────
+  # 1. Build + pruebas unitarias con cobertura
+  # ─────────────────────────────────────────────────────────────
+  build-test:
+    name: Build y pruebas
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (historial completo para SonarCloud)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Node.js con caché de npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Instalar dependencias (reproducible)
+        run: npm ci
+
+      - name: Lint (solo si existe el script)
+        run: npm run lint --if-present
+
+      - name: Pruebas unitarias con cobertura
+        run: npm run test:ci
+
+      - name: Publicar reporte de cobertura
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          retention-days: 14
+
+  # ─────────────────────────────────────────────────────────────
+  # 2. Análisis estático y calidad (SonarCloud)
+  # ─────────────────────────────────────────────────────────────
+  sonarcloud:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    needs: build-test
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Aviso si no hay SONAR_TOKEN
+        if: env.SONAR_TOKEN == ''
+        run: |
+          echo "::warning title=SonarCloud omitido::El secreto SONAR_TOKEN no existe (o es un PR desde un fork). Se omite el análisis."
+          echo "### SonarCloud omitido" >> "$GITHUB_STEP_SUMMARY"
+          echo "Falta el secreto \`SONAR_TOKEN\`. Ver README, sección SonarCloud." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout
+        if: env.SONAR_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Descargar cobertura
+        if: env.SONAR_TOKEN != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: coverage
+
+      - name: Análisis SonarCloud
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@v8.5.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ─────────────────────────────────────────────────────────────
+  # 3. Seguridad: dependencias (fs) y configuración (Dockerfile)
+  #    Falla solo con CRITICAL; HIGH se reporta sin bloquear.
+  # ─────────────────────────────────────────────────────────────
+  security:
+    name: Seguridad (Trivy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # Se fija Trivy por SHA de commit (v0.36.0) por seguridad de la cadena de suministro.
+      - name: Dependencias - tabla (HIGH, CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: '0'
+
+      - name: Dependencias - SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: trivy-fs.sarif
+          exit-code: '0'
+
+      - name: Dockerfile - tabla (HIGH, CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: '0'
+
+      - name: Dockerfile - SARIF
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: trivy-config.sarif
+          exit-code: '0'
+
+      # En repos privados sin GitHub Advanced Security la subida a la pestaña
+      # Security no está disponible; no se bloquea el pipeline por eso.
+      - name: Subir SARIF (dependencias) a la pestaña Security
+        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Subir SARIF (Dockerfile) a la pestaña Security
+        uses: github/codeql-action/upload-sarif@v4
+        continue-on-error: true
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+
+      - name: Guardar SARIF como evidencia
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-sarif
+          path: trivy-*.sarif
+          retention-days: 30
+
+      - name: Gate - dependencias (falla si hay CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: CRITICAL
+          format: table
+          exit-code: '1'
+
+      - name: Gate - Dockerfile (falla si hay CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: CRITICAL
+          format: table
+          exit-code: '1'
+
+  # ─────────────────────────────────────────────────────────────
+  # 4. Imagen Docker: build, escaneo y smoke test
+  # ─────────────────────────────────────────────────────────────
+  docker-build:
+    name: Imagen Docker
+    runs-on: ubuntu-latest
+    needs: build-test
+    env:
+      IMAGE_TAG: cicdtraining:ci-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Construir imagen
+        run: docker build -t "$IMAGE_TAG" .
+
+      - name: Escaneo de imagen - tabla (HIGH, CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_TAG }}
+          severity: HIGH,CRITICAL
+          format: table
+          exit-code: '0'
+
+      - name: Escaneo de imagen - gate (falla si hay CRITICAL)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_TAG }}
+          severity: CRITICAL
+          format: table
+          exit-code: '1'
+
+      - name: Smoke test - /health
+        run: |
+          docker run -d --name smoke -p 8080:8080 "$IMAGE_TAG"
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:8080/health; then
+              echo; echo "Smoke test OK"; exit 0
+            fi
+            sleep 1
+          done
+          echo "El contenedor no respondió en /health"; docker logs smoke; exit 1
+
+      - name: Limpiar
+        if: always()
+        run: docker rm -f smoke || true

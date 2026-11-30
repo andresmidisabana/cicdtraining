@@ -25,7 +25,7 @@ export const options = {
   },
 };
 
-const BASE_URL = 'https://mi-app-622078306811.us-central1.run.app';
+const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
 // ─── ESCENARIO PRINCIPAL ───────────────────────────────────────────
 export default function () {

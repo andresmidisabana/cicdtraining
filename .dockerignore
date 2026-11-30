@@ -1,0 +1,10 @@
+node_modules
+coverage
+.git
+.github
+*.md
+tests
+K6
+SLO
+Jenkinsfile
+.scannerwork

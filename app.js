@@ -52,7 +52,12 @@ app.use((req, res, next) => {
 
 // ─── ENDPOINTS ─────────────────────────────────────────────────────
 
-// Health check
+// Health check dedicado (usado por Docker, CI y smoke tests)
+app.get('/health', (req, res) => {
+  res.json({ status: 'ok', uptime_s: Math.round(process.uptime()) })
+})
+
+// Raíz: información del servicio
 app.get('/', (req, res) => {
   res.json({
     status: 'ok',
@@ -110,21 +115,31 @@ app.get('/metrics', async (req, res) => {
 })
 
 // ─── CONFIGURACIÓN GEMINI ──────────────────────────────────────────
-// ─── CONFIGURACIÓN GEMINI ──────────────────────────────────
+// El proyecto se toma de la variable de entorno GCP_PROJECT_ID (la inyecta
+// el deploy). El cliente se crea de forma perezosa para que la app arranque
+// (y pase los smoke tests) aunque no haya credenciales de GCP.
 const { GoogleGenAI } = require('@google/genai');
 
-const ai = new GoogleGenAI({
-  vertexai: true,
-  project: 'cicdtraining-498421',
-  location: 'global',
-});
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash'
+let ai = null
+
+function getAi() {
+  if (!ai) {
+    ai = new GoogleGenAI({
+      vertexai: true,
+      project: process.env.GCP_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT,
+      location: process.env.GCP_LOCATION || 'global',
+    })
+  }
+  return ai
+}
 
 async function callGemini(prompt) {
-  const response = await ai.models.generateContent({
-    model: 'gemini-3.5-flash',
+  const response = await getAi().models.generateContent({
+    model: GEMINI_MODEL,
     contents: prompt,
-  });
-  return response.text;
+  })
+  return response.text
 }
 
 // ─── ENDPOINT 1: Análisis de resultados k6 ────────────────────────
@@ -222,6 +237,12 @@ Responde en español con:
 
 
 // ─── ARRANQUE ──────────────────────────────────────────────────────
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Servidor corriendo en puerto ${PORT}`)
-})
+// Solo se levanta el servidor si se ejecuta directamente (node app.js);
+// al hacer require('./app') en las pruebas no se abre ningún puerto.
+if (require.main === module) {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Servidor corriendo en puerto ${PORT}`)
+  })
+}
+
+module.exports = app
