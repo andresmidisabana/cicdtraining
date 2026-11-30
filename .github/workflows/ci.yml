@@ -208,11 +208,14 @@ jobs:
           format: table
           exit-code: '0'
 
-      - name: Escaneo de imagen - gate (falla si hay CRITICAL)
+      # ignore-unfixed: solo bloquea CVEs que ya tienen parche disponible;
+      # los "will_not_fix" del SO base no se pueden resolver desde la app.
+      - name: Escaneo de imagen - gate (falla si hay CRITICAL con parche)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE_TAG }}
           severity: CRITICAL
+          ignore-unfixed: true
           format: table
           exit-code: '1'
 

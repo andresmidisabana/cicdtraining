@@ -97,7 +97,8 @@ pipeline {
     stage('Image Scan') {
       steps {
         sh 'trivy image --severity HIGH,CRITICAL --format table ${IMAGE_LOCAL}'
-        sh 'trivy image --severity CRITICAL --exit-code 1 --quiet ${IMAGE_LOCAL}'
+        // --ignore-unfixed: solo bloquea CVEs críticos que ya tienen parche
+        sh 'trivy image --severity CRITICAL --ignore-unfixed --exit-code 1 --quiet ${IMAGE_LOCAL}'
       }
     }
 
