@@ -285,13 +285,92 @@ Diferencia clave: Jenkins no tiene OIDC nativo hacia GCP, así que usa una clave
 
 ```bash
 # Contra un servicio local o desplegado
-k6 run -e BASE_URL=http://localhost:8080 K6/load-test.js
-k6 run -e BASE_URL=$(gcloud run services describe mi-app --region=$REGION --format="value(status.url)") K6/load-test.js
+k6 run -e BASE_URL=http://localhost:8080 load-tests/load.js
+k6 run -e BASE_URL=$(gcloud run services describe mi-app --region=$REGION --format="value(status.url)") load-tests/load.js
 ```
 
 Umbrales (SLOs): errores < 0,5 % y latencia p95 < 500 ms. Las alertas de Cloud Monitoring están en `SLO/` y el dashboard en `dashboard.json`; antes de importarlos reemplaza el nombre del servicio y el proyecto si son distintos.
 
 ---
+
+## U3: Monitoreo, alertas y carga
+
+La U2 entregó CI/CD y despliegue en Cloud Run. La U3 agrega observabilidad: Prometheus, Grafana, Alertmanager, Cloud Monitoring, k6 y un smoke test con rollback tras cada despliegue.
+
+### Flujo completo
+
+```mermaid
+flowchart LR
+    C[Commit] --> CI[CI: pruebas, Sonar, Trivy, imagen]
+    CI --> AR[Artifact Registry]
+    AR --> CR[Cloud Run]
+    CR --> SM[Smoke test + rollback]
+    SM --> K6[k6 load-test.yml]
+    CR -->|/metrics| P[Prometheus]
+    P --> G[Grafana]
+    P --> AM[Alertmanager]
+    CR --> CM[Cloud Monitoring + alertas]
+    K6 --> CR
+```
+
+### Levantar el monitoreo
+
+```bash
+cd monitoring && cp .env.example .env   # define GRAFANA_ADMIN_PASSWORD
+docker compose up -d
+```
+
+| Servicio | URL |
+|---|---|
+| App local | http://localhost:3000 |
+| Prometheus | http://localhost:9090 (targets en /targets, reglas en /alerts) |
+| Alertmanager | http://localhost:9093 |
+| Grafana | http://localhost:3001 (usuario `admin`, clave del `.env`) |
+
+Prometheus recoge cada 15 s la app en Cloud Run (`env="prod"`) y la local (`env="local"`). El dashboard `cicdtraining SLO` se aprovisiona solo.
+
+### SLO y consultas PromQL
+
+| SLO | Objetivo | PromQL |
+|---|---|---|
+| Errores | 5xx menor a 0,5 % | `sum(rate(http_requests_total{status_code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))` |
+| Latencia | p95 menor a 500 ms | `histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m])))` |
+| Disponibilidad | 99,5 % | `up{job=~"cicdtraining-.*"}` |
+
+Las alertas `HighErrorRate`, `HighLatencyP95` y `ServiceDown` estan en `monitoring/prometheus/alerts.yml`. El receptor de Alertmanager es un webhook de ejemplo; el bloque de correo SMTP esta comentado en `alertmanager.yml`.
+
+### Cloud Monitoring
+
+`SLO/` contiene las politicas de alerta y `dashboard.json`. Para crear canal y alertas: `PROJECT_ID=... EMAIL=... ./SLO/setup-alerts.sh` (pide confirmacion).
+
+### Pruebas de carga k6
+
+```bash
+k6 run load-tests/smoke.js
+k6 run -e BASE_URL=http://localhost:3000 load-tests/load.js
+```
+
+En GitHub: workflow `Load Test` (manual o tras un deploy exitoso). Va aparte del deploy porque mide y alimenta el monitoreo, no detiene el despliegue. Publica el resumen en el job y sube `k6-summary.json`.
+
+### Proteccion de rama (no ejecutado)
+
+```bash
+gh api -X PUT repos/andresmidisabana/cicdtraining/branches/main/protection \
+  -F required_status_checks[strict]=true \
+  -f required_status_checks[contexts][]="Build y pruebas" \
+  -f required_status_checks[contexts][]="Validar monitoreo" \
+  -F enforce_admins=false -F required_pull_request_reviews=null -F restrictions=null
+```
+
+### Evidencias U3
+
+Pendientes de capturar en `docs/evidencias/`: `u3-01-deploy-ok.png`, `u3-02-prometheus-targets.png`, `u3-03-prometheus-alerts.png`, `u3-04-grafana-dashboard.png`, `u3-05-grafana-carga-k6.png`, `u3-06-k6-resumen.png`, `u3-07-alerta-disparada.png`, `u3-08-cloud-monitoring.png`, `u3-09-sonarcloud.png`, `u3-10-actions-load-test.png`.
+
+### Reflexion
+
+Prometheus y Grafana dieron visibilidad de los SLO; k6 convirtio los umbrales en una prueba repetible; el bloqueo de Trivy en U2 enseno a separar CVEs con parche de los que no tienen. Limites: el scrape externo a Cloud Run solo ve una instancia por consulta cuando hay varias, hay cold starts y costo por trafico, y el rate limiting en memoria es por instancia. Siguientes pasos: Cloud Armor, Managed Service for Prometheus y autenticacion del servicio.
+
+Integrante: Andres Felipe Miranda Diaz.
 
 ## Brechas de seguridad conocidas
 
