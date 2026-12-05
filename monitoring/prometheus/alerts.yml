@@ -1,0 +1,40 @@
+groups:
+  - name: cicdtraining-slo
+    rules:
+      # SLO tasa de errores: 5xx > 0,5 % durante 5 min
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum by (env) (rate(http_requests_total{status_code=~"5.."}[5m]))
+            /
+            sum by (env) (rate(http_requests_total[5m]))
+          ) > 0.005
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Tasa de errores 5xx alta en {{ $labels.env }}"
+          description: "Más del 0,5 % de las solicitudes devuelve 5xx durante 5 minutos (valor actual {{ $value | humanizePercentage }})."
+
+      # SLO latencia: p95 > 500 ms durante 5 min
+      - alert: HighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, env) (rate(http_request_duration_seconds_bucket[5m]))
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Latencia p95 alta en {{ $labels.env }}"
+          description: "El p95 supera 500 ms durante 5 minutos (valor actual {{ $value | humanizeDuration }})."
+
+      # SLO disponibilidad 99,5 %: el servicio no responde al scrape
+      - alert: ServiceDown
+        expr: up{job=~"cicdtraining-.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Servicio caído: {{ $labels.job }}"
+          description: "Prometheus no puede hacer scrape de {{ $labels.instance }} desde hace 1 minuto."

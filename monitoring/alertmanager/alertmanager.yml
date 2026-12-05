@@ -1,0 +1,26 @@
+# Receptor webhook de ejemplo (no requiere SMTP). Para correo, reemplaza el
+# receiver por el bloque comentado y define SMTP en el archivo, ya que
+# Alertmanager no expande variables de entorno por sí solo.
+route:
+  receiver: webhook-ejemplo
+  group_by: [alertname, env]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 2h
+
+receivers:
+  - name: webhook-ejemplo
+    webhook_configs:
+      - url: http://app:3000/health   # destino de ejemplo; cambia por tu webhook real
+        send_resolved: true
+
+# Ejemplo de correo (ajusta valores, no subas credenciales al repositorio):
+# global:
+#   smtp_smarthost: smtp.gmail.com:587
+#   smtp_from: alertas@example.com
+#   smtp_auth_username: alertas@example.com
+#   smtp_auth_password_file: /etc/alertmanager/smtp_password
+# receivers:
+#   - name: correo
+#     email_configs:
+#       - to: destino@example.com
