@@ -38,8 +38,8 @@ pipeline {
     stage('Validate Monitoring Config') {
       steps {
         sh '''
-          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" prom/prometheus:v2.55.1 check config /p/prometheus.yml
-          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" prom/prometheus:v2.55.1 check rules /p/alerts.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" prom/prometheus:v2.55.1 check config /etc/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" prom/prometheus:v2.55.1 check rules /etc/prometheus/alerts.yml
           GRAFANA_ADMIN_PASSWORD=x docker compose -f monitoring/docker-compose.yml config -q
         '''
       }
