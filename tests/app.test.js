@@ -61,7 +61,22 @@ describe('/metrics', () => {
     const res = await request(app).get('/metrics')
     expect(res.status).toBe(200)
     expect(res.text).toContain('http_requests_total')
-    expect(res.text).toContain('http_request_duration_ms')
+    expect(res.text).toContain('http_request_duration_seconds')
+  })
+})
+
+describe('límites y rate limiting', () => {
+  test('/api/stress limita connections a 500', async () => {
+    const res = await request(app).get('/api/stress?connections=100000&ms=0')
+    expect(res.status).toBe(200)
+    expect(res.body.connections).toBe(500)
+  })
+
+  test('/health y /metrics exponen status_code como label', async () => {
+    await request(app).get('/health')
+    const res = await request(app).get('/metrics')
+    expect(res.text).toMatch(/http_requests_total\{[^}]*status_code="200"/)
+    expect(res.text).toContain('http_active_requests')
   })
 })
 

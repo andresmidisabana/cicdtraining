@@ -1,4 +1,5 @@
 const express = require('express')
+const rateLimit = require('express-rate-limit')
 const client = require('prom-client')
 
 const app = express()
@@ -12,16 +13,16 @@ client.collectDefaultMetrics({ register })
 const httpRequestsTotal = new client.Counter({
   name: 'http_requests_total',
   help: 'Total de requests HTTP',
-  labelNames: ['method', 'route', 'status'],
+  labelNames: ['method', 'route', 'status_code'],
   registers: [register]
 })
 
-// Histograma de latencia
+// Histograma de latencia en segundos (convención Prometheus)
 const httpRequestDuration = new client.Histogram({
-  name: 'http_request_duration_ms',
-  help: 'Duración de requests HTTP en ms',
-  labelNames: ['method', 'route', 'status'],
-  buckets: [10, 50, 100, 200, 500, 1000, 2000, 5000],
+  name: 'http_request_duration_seconds',
+  help: 'Duración de requests HTTP en segundos',
+  labelNames: ['method', 'route', 'status_code'],
+  buckets: [0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10],
   registers: [register]
 })
 
@@ -38,9 +39,10 @@ app.use((req, res, next) => {
   activeRequests.inc()
 
   res.on('finish', () => {
-    const duration = Date.now() - start
-    const route = req.route?.path || req.path
-    const labels = { method: req.method, route, status: res.statusCode }
+    const duration = (Date.now() - start) / 1000
+    // Sin ruta registrada se usa 'unmatched' para no crear series por cada URL
+    const route = req.route?.path || 'unmatched'
+    const labels = { method: req.method, route, status_code: res.statusCode }
 
     httpRequestsTotal.inc(labels)
     httpRequestDuration.observe(labels, duration)
@@ -49,6 +51,21 @@ app.use((req, res, next) => {
 
   next()
 })
+
+// ─── RATE LIMITING ─────────────────────────────────────────────────
+// Limita la API por IP; /health y /metrics quedan fuera para no afectar
+// a Cloud Run, Prometheus ni las pruebas de carga de monitoreo.
+// Cloud Run va detrás de un proxy: se confía en el primer salto.
+app.set('trust proxy', 1)
+const limiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: parseInt(process.env.RATE_LIMIT_PER_MIN) || 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === '/health' || req.path === '/metrics',
+  message: { error: 'Demasiadas solicitudes, intenta más tarde' }
+})
+app.use(limiter)
 
 // ─── ENDPOINTS ─────────────────────────────────────────────────────
 
@@ -69,7 +86,7 @@ app.get('/', (req, res) => {
 
 // Simula trabajo con delay configurable
 app.get('/api/work', async (req, res) => {
-  const ms = Math.min(parseInt(req.query.ms) || 100, 10000)
+  const ms = Math.min(Math.max(parseInt(req.query.ms) || 100, 0), 5000)
   const fail = req.query.fail === 'true'
 
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -83,8 +100,8 @@ app.get('/api/work', async (req, res) => {
 
 // Prueba de concurrencia — dispara N requests internos en paralelo
 app.get('/api/stress', async (req, res) => {
-  const connections = Math.min(parseInt(req.query.connections) || 10, 3000)
-  const ms = Math.min(parseInt(req.query.ms) || 100, 5000)
+  const connections = Math.min(Math.max(parseInt(req.query.connections) || 10, 1), 500)
+  const ms = Math.min(Math.max(parseInt(req.query.ms) || 100, 0), 2000)
 
   const start = Date.now()
 
@@ -178,7 +195,7 @@ app.post('/api/ai/sre', express.json(), async (req, res) => {
     // Recolectar métricas actuales
     const metrics = await register.getMetricsAsJSON();
     const requestsTotal = metrics.find(m => m.name === 'http_requests_total');
-    const duration = metrics.find(m => m.name === 'http_request_duration_ms');
+    const duration = metrics.find(m => m.name === 'http_request_duration_seconds');
 
     const prompt = `Eres un asistente SRE experto. 
 El usuario pregunta: "${question}"
