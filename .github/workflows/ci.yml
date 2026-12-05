@@ -53,6 +53,28 @@ jobs:
           retention-days: 14
 
   # ─────────────────────────────────────────────────────────────
+  # 1b. Validación de la configuración de monitoreo
+  # ─────────────────────────────────────────────────────────────
+  validate-monitoring:
+    name: Validar monitoreo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: promtool check config
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            prom/prometheus:v2.55.1 check config /p/prometheus.yml
+
+      - name: promtool check rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" \
+            prom/prometheus:v2.55.1 check rules /p/alerts.yml
+
+      - name: docker compose config
+        run: GRAFANA_ADMIN_PASSWORD=ci docker compose -f monitoring/docker-compose.yml config -q
+
+  # ─────────────────────────────────────────────────────────────
   # 2. Análisis estático y calidad (SonarCloud)
   # ─────────────────────────────────────────────────────────────
   sonarcloud:

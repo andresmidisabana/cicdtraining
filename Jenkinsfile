@@ -33,6 +33,18 @@ pipeline {
 
   stages {
 
+    // Valida la configuración de monitoreo antes de desplegar: evita publicar
+    // reglas o compose inválidos (promtool y docker compose config).
+    stage('Validate Monitoring Config') {
+      steps {
+        sh '''
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" prom/prometheus:v2.55.1 check config /p/prometheus.yml
+          docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" prom/prometheus:v2.55.1 check rules /p/alerts.yml
+          GRAFANA_ADMIN_PASSWORD=x docker compose -f monitoring/docker-compose.yml config -q
+        '''
+      }
+    }
+
     // Trae el código del commit que disparó el build. Base de todo el pipeline.
     stage('Checkout') {
       steps {
@@ -138,6 +150,7 @@ pipeline {
     }
 
     // Verifica que la revisión desplegada responde. Si falla, el build queda rojo.
+    // Smoke test post despliegue: /health y /metrics con reintentos.
     stage('Smoke Test') {
       when { branch 'main' }
       steps {
@@ -150,12 +163,13 @@ pipeline {
             ''').trim()
           }
           sh 'curl -fsS --retry 5 --retry-delay 3 --retry-connrefused ${SERVICE_URL}/health'
+          sh 'curl -fsS --retry 5 --retry-delay 3 --retry-connrefused ${SERVICE_URL}/metrics | grep -q http_requests_total'
         }
       }
     }
 
     // Prueba de carga opcional contra el servicio desplegado; los umbrales
-    // (errores < 0.5 %, p95 < 500 ms) están definidos en K6/load-test.js.
+    // (errores < 0.5 %, p95 < 500 ms) están definidos en load-tests/load.js.
     stage('Load Test k6 (opcional)') {
       when {
         allOf {
@@ -164,7 +178,7 @@ pipeline {
         }
       }
       steps {
-        sh 'k6 run -e BASE_URL=${SERVICE_URL} K6/load-test.js'
+        sh 'k6 run -e BASE_URL=${SERVICE_URL} load-tests/load.js'
       }
     }
   }

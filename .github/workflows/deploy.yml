@@ -62,3 +62,22 @@ jobs:
           env_vars: GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }}
           # Cuenta de runtime dedicada (solo roles/aiplatform.user para Gemini)
           flags: --service-account=mi-app-runtime@${{ secrets.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+      # Smoke test post despliegue con reintentos; si falla, se hace rollback.
+      - name: Smoke test (/health y /metrics)
+        id: smoke
+        run: |
+          URL=$(gcloud run services describe "$SERVICE_NAME" --region "$REGION" --format='value(status.url)')
+          for path in /health /metrics; do
+            curl -fsS --retry 6 --retry-delay 5 --retry-all-errors -o /dev/null "$URL$path"
+          done
+          echo "Smoke test OK en $URL"
+
+      # Rollback documentado: devuelve el 100 % del tráfico a la revisión anterior.
+      - name: Rollback a la revisión previa
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: |
+          PREVIOUS=$(gcloud run revisions list --service "$SERVICE_NAME" --region "$REGION" \
+            --format='value(name)' --sort-by='~metadata.creationTimestamp' | sed -n '2p')
+          echo "Rollback a $PREVIOUS"
+          gcloud run services update-traffic "$SERVICE_NAME" --region "$REGION" --to-revisions="$PREVIOUS=100"
