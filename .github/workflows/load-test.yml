@@ -1,0 +1,53 @@
+name: Load Test
+
+# Va aparte del despliegue a propósito: la prueba de carga mide y alimenta el
+# monitoreo (Prometheus, Grafana, Cloud Monitoring); no debe detener el deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      script:
+        description: Script k6 a ejecutar
+        type: choice
+        options: [load-tests/smoke.js, load-tests/load.js]
+        default: load-tests/smoke.js
+  workflow_run:
+    workflows: ["Deploy to Cloud Run"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    name: k6
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ejecutar k6
+        uses: grafana/k6-action@v0.3.1
+        with:
+          filename: ${{ inputs.script || 'load-tests/smoke.js' }}
+          flags: --summary-export=k6-summary.json
+
+      - name: Resumen en el job
+        if: always()
+        run: |
+          {
+            echo "### Resultado k6"
+            echo '```json'
+            cat k6-summary.json 2>/dev/null || echo "sin resumen"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir JSON como artefacto
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-summary
+          path: k6-summary.json
+          retention-days: 30
