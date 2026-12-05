@@ -9,12 +9,10 @@ const latencyTrend = new Trend('latency_ms');
 // ─── CONFIGURACIÓN DEL TEST ────────────────────────────────────────
 export const options = {
   stages: [
-    { duration: '30s', target: 50  },  // Rampa: 0 → 50 usuarios
-    { duration: '60s', target: 50  },  // Sostenido: 50 usuarios por 1 min
+    { duration: '30s', target: 50  },  // Rampa: 0 a 50 usuarios
+    { duration: '1m',  target: 50  },  // Sostenido: 50 usuarios
     { duration: '30s', target: 200 },  // Pico: sube a 200 usuarios
-    //{ duration: '60s', target: 200 },  // Sostenido: 200 usuarios por 1 min
-    { duration: '2m',  target: 200 },  // Pico sostenido 2 minutos ← clave
-
+    { duration: '2m',  target: 200 },  // Pico sostenido
     { duration: '30s', target: 0   },  // Bajada: regresa a 0
   ],
   thresholds: {
@@ -25,11 +23,12 @@ export const options = {
   },
 };
 
-const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
+const BASE_URL = __ENV.BASE_URL || 'https://mi-app-500845971649.us-central1.run.app';
 
 // ─── ESCENARIO PRINCIPAL ───────────────────────────────────────────
 export default function () {
   // 70% tráfico normal
+  http.get(`${BASE_URL}/health`);
   const r1 = http.get(`${BASE_URL}/api/work?ms=100`);
   check(r1, { 'work 200': (r) => r.status === 200 });
   errorRate.add(r1.status !== 200);
